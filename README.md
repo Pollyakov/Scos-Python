@@ -119,6 +119,10 @@ Each session gets its own folder `<Recording name>_<date>_<time>` with:
 
 To check a finished session: `venv\Scripts\python.exe tools\check_session.py "<session folder>"`.
 
+The full step-by-step guide for operators, with every window the app can show and what to do,
+is [`docs/User_Guide.md`](docs/User_Guide.md). What the app adds to the lab's MATLAB analysis is
+in [`docs/What_the_App_Adds_to_MATLAB.md`](docs/What_the_App_Adds_to_MATLAB.md).
+
 ---
 
 ## Which cameras work
