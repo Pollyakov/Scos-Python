@@ -150,8 +150,9 @@ Your last-used settings (`scos_config.local.json`) and your recordings are not t
 | Tag | Date | What it is |
 |---|---|---|
 | `v0` | 2026-11-17 | The complete measurement: calibrations, noise-corrected κ², rBFi, results files, Cut Image, Save Frames. Checked against MATLAB |
+| `v0.1` | 2026-11-18 | Version 0 plus: one-step installation (this page, exact library versions, `setup.bat` with a self-check), a lost-frames counter that turns red, camera DAN02 in the gain table |
 
-To use one exact version: `git checkout v0` (then `setup.bat`).
+To use one exact version: `git checkout v0.1` (then `setup.bat`).
 
 ---
 
