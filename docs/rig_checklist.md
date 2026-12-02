@@ -19,10 +19,11 @@ sensor) — unless a step says otherwise. Since 2026-10-11 **Cut Image** makes t
 only a rectangle around the ROI circle (todo U6); R2g checks it, and from then on the frames
 are that size.
 
-> **`app.log` is overwritten every time the app starts** (`main.py:28`, `mode="w"`). It is
-> written to the folder you launched from — the repo folder if you follow the commands
-> below. **Copy it somewhere safe before every relaunch**, e.g. into that run's session
-> folder; most of the checks below are read from it.
+> **`app.log` is overwritten every time the app starts.** It is written next to `main.py`
+> (the repo folder). Since 2026-10-29 the app copies it into each session folder at the end of
+> the session (todo Done item 66), so R6c and R7d need no hand copy any more. Copy it by hand
+> only for a run that leaves no session folder: the Arduino checks of R9, and a dark
+> calibration stopped by the light check (R10a, R10d–e), whose empty folder is removed.
 
 ---
 
@@ -80,9 +81,11 @@ R7, and the camera's frame numbers — no "no frame numbers" warning in any of t
 camera-side crop, R2g–R2h and R6f (todo U6, written 2026-10-11 — never run on the real camera;
 the pylon emulator and the playback rehearsal are all it has seen); the dark calibration at the
 camera's maximum frame rate, R5d/R5g/R5h (todo U11, written
-2026-10-12 — same: emulator and playback only). **For the next visit use the short sheet
-[`rig_trip_U6_U10_U11.md`](rig_trip_U6_U10_U11.md)** (2026-10-15): just these checks, in order,
-with `tools/check_session.py` printing each session's numbers.
+2026-10-12 — same: emulator and playback only). The short sheet for those,
+[`rig_trip_U6_U10_U11.md`](rig_trip_U6_U10_U11.md) (2026-10-15), was used on 2026-10-19.
+**For the next visit use [`rig_trip_laser_check_arduino.md`](rig_trip_laser_check_arduino.md)**
+(2026-11-29): what was built after 2026-10-22 (R8e, R9, R10, R11) plus R3d, R6a and full-frame
+Save Frames, for a session run on the dev PC.
 
 ---
 

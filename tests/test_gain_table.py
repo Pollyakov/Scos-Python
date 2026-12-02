@@ -113,6 +113,10 @@ def _window(serial="", synthetic=False, fmt="Mono12", gain_db=8.0):
     w = MainWindow(camera=_FakeCamera(serial, synthetic))
     w.cmb_format.setCurrentText(fmt)
     w.spn_gain.setValue(gain_db)
+    # Start SCOS refuses without an ROI circle (2026-11-29), and this window has
+    # no picture to draw one on. These tests are about the gain step, which
+    # comes after that check, so the circle is recorded directly.
+    w._roi_circ = {"cx": 10.0, "cy": 10.0, "r": 5.0}
     return w
 
 

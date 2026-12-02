@@ -104,8 +104,11 @@ guide were made by replaying a lab recording, so the camera settings in them (Mo
    button changes to **Full Image**, which goes back to the whole sensor. While the image is
    cut, the circle cannot be moved: click **Full Image** first if you need to move it.
 
-The circle must lie on the image and must not be tiny. If it does not, Start SCOS refuses
-with "ROI Outside the Image".
+Start SCOS needs a circle. Without one it refuses with "No ROI Set": the whole image would be
+measured, and most of it gets no laser light, so the result would be noise. The circle only
+chooses the pixels used for the calculation; to keep and save whole frames, set the circle and
+don't click **Cut Image**. The circle must also lie on the image and must not be tiny. If it
+does not, Start SCOS refuses with "ROI Outside the Image".
 
 **To see the picture larger**, drag the thin divider between the picture's buttons and the
 graph downwards. Drag it back up before the measurement, so the graph has room.
@@ -311,6 +314,7 @@ Listed by the window's title (shown in its top bar).
 | **SCOS Error** | The calculation reported an error | Read the message, stop the run, keep `app.log` |
 | **Arduino Not Ready** | The Arduino program is still being sent | Wait about 10 s until the status bar says "Arduino: trigger pulses active", then click Start SCOS again |
 | **Arduino Upload** | Sending the program to the Arduino failed | Check the Arduino's USB cable, untick and tick External Trigger again |
+| **No ROI Set** | Start SCOS was clicked with no circle | Click Auto ROI or Draw ROI, put the circle on the laser spot, then Start SCOS |
 | **ROI Outside the Image** | The circle is off the image or too small | Move it onto the image or make it larger (or click Auto ROI), then Start SCOS |
 | **Not Enough Disk Space** | Save Frames needs more space than is free | Free space, choose another disk, set a shorter duration, use Cut Image, or untick Save Frames |
 | **Cannot Save Frames** | The frames folder could not be created (for example, the path is too long) | Choose a folder with a shorter path, or a shorter Recording name |

@@ -1215,6 +1215,24 @@ class MainWindow(QMainWindow):
                     "\"Arduino: trigger pulses active\".")
                 self._reset_start_button()
                 return
+            # No ROI circle — never set, or removed with Clear ROI. The mask is
+            # then the whole frame, mostly pixels the laser does not reach, and
+            # κ² divides by ⟨I⟩² window by window: those near-zero windows swamp
+            # the mean (rig 2026-11-29, session scos_20261129_170200: mean
+            # κ²_corr −1.4e7, 184 of 332 points ≤ 0), and the dark calibration's
+            # light check has no lit live picture to compare with. User's
+            # decision 2026-11-29: refuse. Whole frames can still be saved — the
+            # crop follows Cut/Full Image, not the ROI.
+            if self._roi_circ.get("r", 0) <= 0:
+                logger.info("Start SCOS refused — no ROI set")
+                QMessageBox.warning(
+                    self, "No ROI Set",
+                    "Set the ROI on the laser spot first, then click Start SCOS "
+                    "again.\n\n"
+                    "Cut Image is recommended — but don't click it if you want "
+                    "to save whole frames.")
+                self._reset_start_button()
+                return
             # An ROI with no pixel left for κ² (todo B5): the circle dragged off
             # the image, or so small that the edge trim for the window removes
             # all of it. Without this the run went through both calibrations

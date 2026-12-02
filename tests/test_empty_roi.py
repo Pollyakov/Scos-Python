@@ -116,13 +116,50 @@ class TestStartScos:
         assert warnings_shown == []
         assert gain_reached == [True]
 
-    def test_full_frame_without_a_circle_passes(self, window, warnings_shown,
-                                                gain_reached):
-        window.image_widget._clear_roi()
-        assert window._mask.all()
+    # No circle at all (user's decision 2026-11-29): the whole frame is mostly
+    # unlit pixels, whose near-zero ⟨I⟩² swamps the mean κ² — rig session
+    # scos_20261129_170200 had mean κ²_corr −1.4e7. Refused, like an empty ROI.
+    @pytest.mark.parametrize("how", ["never set", "cleared"])
+    def test_no_circle_is_refused(self, cam, warnings_shown, monkeypatch, how):
+        window = _make_window(cam, circle=None if how == "never set" else CIRCLE)
+        try:
+            gain_reached = []
+            monkeypatch.setattr(window, "_prepare_gain",
+                                lambda: gain_reached.append(True) or False)
+            if how == "cleared":
+                window.image_widget._clear_roi()
+            assert window._mask.all()                 # the whole frame
+            self._start_and_check_refused(window, warnings_shown, gain_reached)
+        finally:
+            window._set_state(State.PREVIEW)
+            window.close()
+
+    @staticmethod
+    def _start_and_check_refused(window, warnings_shown, gain_reached):
         window.btn_start_scos.setChecked(True)
-        assert warnings_shown == []
-        assert gain_reached == [True]
+        assert [t for t, _ in warnings_shown] == ["No ROI Set"]
+        assert "don't click it if you want to save whole frames" in warnings_shown[0][1]
+        assert gain_reached == []        # refused before G, the folder and the laser
+        assert window._state == State.PREVIEW
+        assert not window.btn_start_scos.isChecked()
+        assert window.btn_start_scos.text() == "Start SCOS"
+        assert window.spn_window.isEnabled()
+
+    def test_a_circle_set_after_the_refusal_passes(self, cam, warnings_shown,
+                                                    monkeypatch):
+        window = _make_window(cam, circle=None)
+        try:
+            gain_reached = []
+            monkeypatch.setattr(window, "_prepare_gain",
+                                lambda: gain_reached.append(True) or False)
+            window.btn_start_scos.setChecked(True)          # refused
+            window.image_widget.set_roi_circle(*CIRCLE)
+            window.btn_start_scos.setChecked(True)          # now it goes on
+            assert [t for t, _ in warnings_shown] == ["No ROI Set"]
+            assert gain_reached == [True]
+        finally:
+            window._set_state(State.PREVIEW)
+            window.close()
 
 
 class TestCutImage:

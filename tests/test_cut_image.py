@@ -120,13 +120,14 @@ def _circ():
     return {"cx": cx, "cy": cy, "r": r}
 
 
-def _make_window(cam):
+def _make_window(cam, circle=CIRCLE):
     w = MainWindow(camera=cam)
     w.btn_start_video.setChecked(True)          # Start Video → PREVIEW
     assert w._state == State.PREVIEW
     w._on_scos_frame(cam.frame(), 0.0)          # first frame, full sensor
     w.image_widget.update_frame(cam.frame())
-    w.image_widget.set_roi_circle(*CIRCLE)
+    if circle is not None:
+        w.image_widget.set_roi_circle(*circle)
     return w
 
 
