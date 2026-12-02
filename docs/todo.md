@@ -9,7 +9,25 @@ prep) → open backlog by priority → done.
 
 ---
 
-## ▶ Next: fixes from the first rig session (2026-10-08)
+## ▶ Next: findings from the rig day 2026-12-02
+
+Sheet [`rig_trip_laser_check_arduino.md`](rig_trip_laser_check_arduino.md), run on the dev PC with
+the rig camera (SN 40075248), code `c72b3eb`. Everything on it was done **except part E** (room
+light through a gap at the probe — still open; ask Vika first whether the probe may be lifted).
+Results are at the end of that sheet. Four things found:
+
+| # | Task | What it is | Status |
+|---|---|---|---|
+| U13 | **Bright calibration taken partly with the laser off** — accuracy | Session `TestKsenia/02.12/rig_session_FullImg/scos_20261202_161335` (full image, Save Frames): the **first 56 of 600 bright frames are dark** — ROI mean a flat 101 DU (black level 100), then a clean step to 335 DU at frame 56 (2.8 s). A step, not a ramp: OK on "turn the laser back on" was clicked before the laser was on (the same session's end-of-run laser-off check also failed first, then passed 10 s later — OK clicked early there too). spIm came out × 0.907, spVar × 0.822 → **κ²_corr +31 %** (recomputed with `SCOSProcessor` on 101 saved measurement frames: 0.001321 as saved vs 0.001006 with a lit-only bright calibration; +19 … +55 % per frame). An additive offset in κ²_corr, so the rBFi normalization does not remove it — it flattens the pulsation. Also the cancelled run `scos_20261202_160903_cancelled`: all 206 bright frames dark (the operator pressed Stop). 22 Oct session `scos_20261022_165057`: all 600 lit — Vika's MATLAB comparison is unaffected. 10-min session `scos_20261202_152559` (no frames saved): bright-cal spIm / ⟨I⟩ of the first 5 s = 0.985 — cannot be confirmed either way. **The app has no "is it lit?" check on the bright calibration** (the dark one has `core/dark_light.py`), and `check_saved_frames.py` confirms the math used the saved frames, not that they were lit. Script of the recompute: scratchpad only (`bright_off_effect.py`, 2026-12-02) — re-create from this description if needed. | ☐ open — **decision pending** (see the list below) |
+| U14 | **PC went to sleep during a measurement** | Session `TestKsenia/02.12/scos_20261202_152559` (10 min, cut): **no frames for 84 s** (`timeVec` 221.7 → 305.4 s, 15:30:32 → 15:31:56), 0 lost by BlockID, 0 dropped, ⟨I⟩ unchanged across it; `check_session.py` NOT OK "time step max 83724 ms". Cause, from Windows' System log (the user's paste): **Modern Standby** — "exiting Modern Standby, Reason: Input Keyboard" at 15:31:56 (the second the frames resumed), entered on idle timeout; laptop **on battery** (`PowerStateAc = false`). The app logged nothing during the gap: `_check_frame_timing()` runs only when a frame arrives. Fix: (1) keep the PC awake from Start SCOS until FINISHED (`SetThreadExecutionState(ES_CONTINUOUS \| ES_SYSTEM_REQUIRED \| ES_DISPLAY_REQUIRED)`, cleared on every exit path); (2) a timer that warns when no frame has arrived for a few seconds while calibrating or measuring. Meanwhile: charger in, Windows sleep and screen-off "Never". | ☐ open — **decision pending** |
+| U15 | Free-space check skipped when the output folder is missing | 16:09:03: the remembered output folder `…/02.12/rig_session_FullImg` had been deleted by the user (with a finished session in it) while the app ran. `_frames_fit_on_disk()` caught the `OSError` from `disk_space.free_bytes()`, logged "Could not read the free space" and **returned True** — Save Frames went ahead unchecked (168 GB were free, so no harm). The session folder's `mkdir(parents=True)` then re-created the parent. Fix: measure the nearest existing parent (the drive), and refuse only if even that fails. | ☐ open — **decision pending** (small) |
+| U16 | Two numbers for the rig sheet | Full-image dark calibration with Save Frames: **14.7 s and 17.3 s** (sheet said ≈ 12 s; 11.9 s on 2026-10-19 without saving — 509 / 705 frames skipped while the GUI thread caught up). `check_saved_frames.py` on a full-image 1-min session: **26 s**. | info — written into the sheet |
+
+**Pending decisions (2026-12-02 rig day):** *(asked at wrap-up; recorded here when answered)*
+
+---
+
+## Fixes from the first rig session (2026-10-08)
 
 The user's list after the first session on the real rig (camera SN 40075248, USB, Vika as the
 subject; folder `TestVika10082026_20261008_145048`). Order: the subject's safety first, then
