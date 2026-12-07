@@ -6,3 +6,6 @@ colorama==0.4.6
 iniconfig==2.3.0
 pluggy==1.6.0
 Pygments==2.20.0
+# tools\build_pdf.py (makes the PDFs in docs\ from their Markdown)
+markdown-it-py==4.3.0
+mdurl==0.1.2

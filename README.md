@@ -168,6 +168,9 @@ venv\Scripts\python.exe -m pytest tests/                 (everything, ≈ 7 minu
 venv\Scripts\python.exe -m pytest tests/ -m "not slow"   (≈ 1 minute)
 ```
 
+The PDFs in `docs\` are made from their Markdown, after every edit, by hand:
+`venv\Scripts\python.exe tools\build_pdf.py User_Guide` (or `What_the_App_Adds_to_MATLAB`).
+
 The slow tests compare the app with MATLAB on the lab's recording and need that recording
 on the PC. How the code is organised, and the rules that keep the measurement accurate, are
 in [`CLAUDE.md`](CLAUDE.md); the task list is [`docs/todo.md`](docs/todo.md).
