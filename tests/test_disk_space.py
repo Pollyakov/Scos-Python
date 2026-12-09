@@ -60,6 +60,16 @@ class TestLimits:
     def test_free_bytes(self, tmp_path):
         assert ds.free_bytes(tmp_path) == shutil.disk_usage(tmp_path).free
 
+    def test_free_bytes_of_a_deleted_folder_is_its_drive(self, tmp_path):
+        # Rig 2026-12-02: the output folder was deleted while the app ran, the
+        # check raised and Save Frames went ahead unchecked.
+        gone = tmp_path / "deleted" / "rig_session_FullImg"
+        assert ds.existing_folder(gone) == tmp_path
+        assert ds.free_bytes(gone) == shutil.disk_usage(tmp_path).free
+
+    def test_existing_folder_is_the_path_itself(self, tmp_path):
+        assert ds.existing_folder(tmp_path) == tmp_path
+
     def test_minutes_that_fit(self):
         # 170 GB free (the rig PC, 2026-10-20), full frame at 20 Hz: ≈ 30 min.
         assert ds.minutes_that_fit(170 * ds.GB, *FULL, 2, 20) == pytest.approx(25, abs=2)

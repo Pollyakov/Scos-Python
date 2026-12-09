@@ -269,6 +269,33 @@ Room light flickers with the mains, so a leak around the probe will usually stop
 2026-10-19 leak would have). Frames arriving behind the amber window are dropped
 (`_dark_light_deciding`). Rig check: `rig_checklist.md` R10.
 
+IMPORTANT: **the bright calibration counts only lit frames** (rig 2026-12-02: OK clicked before
+the laser was on, 56 of 600 bright frames dark, κ²_corr +32 %; user's decision 2026-12-07,
+`core/bright_light.py`). Zero = the dark calibration's ROI mean (no black level needed); reference
+= the live picture's ⟨I⟩ read before the laser-off prompt (`_live_light_du`) minus that zero; lit
+= ≥ 50 % of it. Only the frames **before the first lit one** are skipped (not counted, not saved);
+after it every frame counts — never pick frames out of a lit series (bias); one under the limit is
+counted and reported (`frames_unlit_after_start`). No lit frame within 30 s of the first frame →
+`_abandon_calibration()` first, then the red "Bright Calibration Stopped — No Laser Light". No
+reference → every frame counted, recorded as skipped. `Calibration.h5` `bright` attributes and
+the results' `metadata` (`bright_…`) keep it. A session saved before this:
+`tools/recompute_lit_bright.py "<session>"` writes corrected copies into
+`<session>/recomputed_lit_bright/` after three controls (all bright frames → the stored spIm/spVar;
+the stored spVar → the stored k2_corr; the stored bfi → the stored constant); the 2026-12-02
+session `scos_20261202_161335` is recomputed (κ²_corr 0.001285 → 0.000970). Rehearsal:
+`--scenario late_laser`. Rig check: `rig_checklist.md` R12.
+
+IMPORTANT: **the PC is kept awake from DARK_CAL until the run ends** (rig 2026-12-02: a laptop on
+battery slept 84 s mid-measurement; `core/keep_awake.py`, `SetThreadExecutionState` with
+system + display + continuous). `_set_state()` → `_update_keep_awake()` turns it on for
+`_RUN_STATES` and off for every other state, so every way out releases it; `closeEvent` too. The
+request belongs to the calling thread — GUI thread only. A closed lid still sleeps. Separately,
+`_watch_frames()` (1 s timer) opens the non-modal "No Frames from the Camera" when no frame came
+for max(3 s, 5 frame periods) in DARK_CAL / BRIGHT_CAL / MEASURING_INIT / MEASURING, and
+`_note_frame_arrival()` reports a gap when frames return — measured between **capture times**,
+so a busy GUI thread is no gap, and a sleep the timer never saw is still reported. Both start
+over in `_reset_frame_timing()`.
+
 IMPORTANT: **Save Frames saves every frame the math used, in the layout Vika's MATLAB script
 reads unchanged** (`docs/Plan_Frame_Saving.md`, `core/frame_writer.py`). `<session>/Frames/`
 holds `expT8ms_Gain8dB_FR20Hz_BL100DU/` (measurement, from t = 0, handed over on the camera
@@ -327,7 +354,10 @@ The full target measurement protocol (multi-phase calibration with dark + bright
 - Use `np.float64` for all intermediate SCOS calculations to avoid precision loss — **one
   measured exception:** `SCOSProcessor.process()` / `local_variance()` stay float32 (≈ 2×
   faster; κ² differs from float64 by 5 × 10⁻⁸ relative on the lab recording; user's decision
-  2026-10-20, todo A4). Calibrations stay float64.
+  2026-10-20, todo A4). Calibrations stay float64 — except spVar, which goes through the same
+  float32 `local_variance()`: at the rig's ≈ 235 DU a pixel's variance is off by up to 0.6 %, but
+  κ²_corr moves by < 1 × 10⁻⁶ relative (measured 2026-12-07 on `scos_20261202_161335`, both in
+  `process()` and via spVar), so it stays.
 
 ## Delegation Policy
 

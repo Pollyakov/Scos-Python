@@ -19,6 +19,7 @@ the window is held to:
 import csv
 import os
 import sys
+import shutil
 
 import numpy as np
 import pytest
@@ -346,6 +347,17 @@ class TestDiskSpace:
         _press_start(win)
         assert dialogs == []
         assert win._state is State.DARK_CAL
+
+    def test_checked_when_the_output_folder_was_deleted(self, win, dialogs, monkeypatch,
+                                                        tmp_path):
+        # Rig 2026-12-02: the folder was gone and the check was skipped.
+        win._output_root = tmp_path / "deleted"
+        win._last_output_root = win._output_root
+        monkeypatch.setattr(shutil, "disk_usage",
+                            lambda path: shutil._ntuple_diskusage(0, 0, disk_space.GB))
+        _press_start(win)
+        assert dialogs == ["Not Enough Disk Space"]
+        assert not (tmp_path / "deleted").exists()
 
     def test_no_check_without_the_box(self, win, dialogs, monkeypatch):
         win.chk_save_frames.setChecked(False)

@@ -16,6 +16,7 @@ Usage:
     venv\\Scripts\\python.exe tools/rehearsal.py --cut                   # camera-side crop
     venv\\Scripts\\python.exe tools/rehearsal.py --cut --cut-radius 150 --cal-frames 60
     venv\\Scripts\\python.exe tools/rehearsal.py --scenario leak --cal-frames 60
+    venv\\Scripts\\python.exe tools/rehearsal.py --scenario late_laser --cal-frames 60
 
 What it can NOT test: the real modal dialogs. Every QMessageBox / QFileDialog
 call, and every hand-built QDialog's exec() (the laser-safety windows,
@@ -34,8 +35,9 @@ unstubbed "Measurement Ended" prompt:
 
 Scenarios (--scenario) are sets of hooks around the same session; see
 SCENARIOS at the bottom: `normal` (3a), `slowdown` (3b, see Slowdown),
-`recovery` (3c, see Recovery) and `leak` (steady light through the probe
-during the dark calibration, see Leak). Every scenario ends with the same file checks,
+`recovery` (3c, see Recovery), `leak` (steady light through the probe
+during the dark calibration, see Leak) and `late_laser` (the laser comes on
+2.8 s after OK at the bright prompt, see LateLaser). Every scenario ends with the same file checks,
 verify_outputs (3e). (3d, the compressed long run, is postponed.)
 
 --cut (todo U6, plan step 6) works with any scenario: before Start SCOS it
@@ -110,6 +112,7 @@ T_PROBE_SKIP   = "Laser-Off Check Could Not Run"
 T_PROBE_FAILED = "Do Not Remove the Probe Yet"
 T_NOT_DARK     = "Dark Calibration Stopped — Light on the Camera"   # red, stops the run
 T_LEAK         = "Light Leak During the Dark Calibration"   # amber, operator decides
+T_NO_LIGHT     = "Bright Calibration Stopped — No Laser Light"   # red, stops the run
 
 # The protocol's order (docs/SCOS_protocol.md:11-17; CLAUDE.md "opening
 # dialogs"). The G warning is optional — it appears only when the session's
@@ -264,6 +267,8 @@ class Scenario:
     extra_checks(w, run, folder, args) — scenario-specific assertions, after
         the common ones.
     light_check — what Calibration.h5's dark/light_check must say.
+    bright_dark_start — the bright calibration starts with dark frames (the
+        laser comes on late), so the bright light check must skip some.
     dialogs — the windows in the order they must open.
     """
     description:    str
@@ -271,6 +276,7 @@ class Scenario:
     during_measure: Callable | None = None
     extra_checks:   Callable = _noop
     light_check:    str = "passed"
+    bright_dark_start: bool = False
     dialogs:        list = field(default_factory=lambda: list(EXPECTED_DIALOGS))
 
 
@@ -911,9 +917,36 @@ class Leak:
                   f"results metadata dark_light_check = {meta.get('dark_light_check')!r}")
 
 
+class LateLaser:
+    """OK clicked at "Please turn on the laser" before the laser is on — the
+    rig, 2026-12-02: the first 2.8 s of the bright calibration were dark. The
+    playback stays on the dark folder for LATE_S after the bright prompt; the
+    bright light check must skip those frames and count only lit ones."""
+    LATE_S = 2.8
+
+    def before_start(self, w, cam, args) -> None:
+        from PyQt6.QtCore import QTimer
+        original = w._start_bright_cal
+
+        def _late():
+            # Dark before the prompt, so the stale-frame flush after it drops
+            # every lit frame still queued and no lit frame can come first.
+            cam.set_playback_source("dark")
+            QTimer.singleShot(int(self.LATE_S * 1000),
+                              lambda: cam.set_playback_source("main"))
+            original()
+        w._start_bright_cal = _late
+
+    def extra_checks(self, w, run: "Run", folder: Path | None, args) -> None:
+        print("\nChecks — late laser scenario")
+        run.check(not any(t == T_NO_LIGHT for _, t in run.dialogs),
+                  "the run was not stopped: the laser came on within the time limit")
+
+
 _slowdown = Slowdown()
 _recovery = Recovery()
 _leak = Leak()
+_late_laser = LateLaser()
 
 SCENARIOS: dict[str, Scenario] = {
     "normal": Scenario("one clean session at full speed"),
@@ -939,6 +972,13 @@ SCENARIOS: dict[str, Scenario] = {
         light_check=Leak.RECORDED,
         dialogs=[T_FOLDER, T_DARK_PROMPT, T_LEAK, T_BRIGHT_PROMPT, T_MEAS_ENDED,
                  T_PROBE_OK],
+    ),
+    "late_laser": Scenario(
+        f"OK clicked at the bright prompt {LateLaser.LATE_S:g} s before the laser "
+        f"is on (rig 2026-12-02); the dark frames at the start are skipped",
+        before_start=_late_laser.before_start,
+        extra_checks=_late_laser.extra_checks,
+        bright_dark_start=True,
     ),
 }
 
@@ -1294,6 +1334,14 @@ def rehearse(args, run: Run) -> Path | None:
                   f"frame(s) (K1; now {run.closing_later!r})")
         check_measuring(run)
         check_dark_rate(run, cam, folder, scenario.light_check)
+        check_bright_light(run, folder, args, scenario.bright_dark_start)
+        # The window is non-modal (show(), not exec()), so the dialog checks
+        # cannot see it: ask the window itself. Every scenario keeps frames
+        # coming — an overload stall included, the full queue holds the camera
+        # back by at most a 1.5 s put() timeout per frame (2026-12-07).
+        run.check(w._no_frames_box is None and w._no_frames_since is None,
+                  "no \"No Frames from the Camera\" window (frames never stopped for "
+                  f"{w._no_frames_limit():g} s)")
         verify_outputs(run, folder, w, cam, args, wall_start)
         check_crop_record(run, folder, args)
         scenario.extra_checks(w, run, folder, args)
@@ -1329,6 +1377,36 @@ def rehearse(args, run: Run) -> Path | None:
 # there at the start is held, not drained — bounded, so not a leak. Without
 # the skip it grows by the source's rate minus the GUI's, without limit.
 DARK_BACKLOG_LIMIT = 20
+
+
+def check_bright_light(run: Run, folder: Path | None, args,
+                       dark_start: bool) -> None:
+    """The bright calibration counted only lit frames (rig 2026-12-02): none
+    skipped when the laser is on in time, the dark ones skipped when it is
+    late — and the calibration still has its full number of frames."""
+    import h5py
+    print("\nChecks — bright calibration light check")
+    if folder is None:
+        return
+    with h5py.File(folder / "Calibration.h5", "r") as f:
+        a = dict(f["bright"].attrs)
+    skipped = a.get("frames_skipped_unlit")
+    print(f"     light check {a.get('light_check')!r}: live picture "
+          f"{a.get('light_check_reference_du')} DU above the dark zero "
+          f"{a.get('light_check_zero_du')} DU, limit {a.get('light_check_limit_du')} DU; "
+          f"{skipped} dark frame(s) skipped")
+    run.check(a.get("light_check") == "checked",
+              f"the bright light check ran ({a.get('light_check')!r})")
+    if dark_start:
+        run.check(skipped is not None and skipped > 0,
+                  f"the dark frames at the start were skipped ({skipped})")
+    else:
+        run.check(skipped == 0, f"no bright frame skipped ({skipped})")
+    run.check(a.get("frames_unlit_after_start") == 0,
+              f"no frame under the limit after the laser came on "
+              f"({a.get('frames_unlit_after_start')})")
+    run.check(a.get("n_frames") == args.cal_frames,
+              f"the bright calibration still has {args.cal_frames} frames ({a.get('n_frames')})")
 
 
 def check_dark_rate(run: Run, cam, folder: Path | None,

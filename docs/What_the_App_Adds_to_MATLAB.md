@@ -6,10 +6,12 @@
 - **Stale frames are thrown away.** Frames the camera captured before the operator clicked
   OK on a laser prompt are not used in a calibration. Without this check, the bright
   calibration could be built from frames taken with the laser still off. It does **not**
-  help when OK is clicked before the laser is switched on: at the rig on 2 Dec 2026 the first
-  56 of 600 bright calibration frames were taken with the laser off. The app has no light
-  check for the bright calibration yet, so the operator must switch the laser on first and
-  only then click OK.
+  help when OK is clicked before the laser is switched on — the next check does.
+- **Light check in the bright calibration.** Only frames lit by the laser are counted: the
+  dark frames at its start are skipped (lit = at least half the light of the live picture
+  before the run). At the rig on 2 Dec 2026, OK was clicked before the laser was on; the
+  first 56 of 600 bright frames were dark and made κ² about 32 % too high. If no light
+  arrives within 30 s, the run stops.
 - **Light check in the dark calibration.** If the laser is still on, or light flickers in,
   the run stops at once with a red window. If a small steady leak gets in (for example around
   the probe), an amber window asks the operator; **Stop** is the default. If the operator goes
@@ -42,7 +44,14 @@
   A circle outside the image, or too small for the window size, is refused too. Before these
   checks, the app ran both calibrations and then measured nothing useful.
 - **Disk space.** With Save Frames ticked, Start SCOS first checks that the disk has room for
-  the whole recording. The measurement stops cleanly if less than 2 GB is left.
+  the whole recording — also when the output folder was deleted meanwhile (then the drive is
+  measured). The measurement stops cleanly if less than 2 GB is left.
+- **The PC stays awake during a run.** From Start SCOS to the end the app asks Windows not to
+  sleep or switch the screen off. At the rig on 2 Dec 2026 a laptop on battery went to sleep
+  in the middle of a measurement and no frames came for 84 s.
+- **Missing frames are reported.** If no frame arrives for 3 s during a calibration or the
+  measurement, a window says so; when frames come back it says for how long they were
+  missing.
 
 ### 1.2 Laser safety
 - A safety warning at every start (real camera only) that must be confirmed. It says: goggles
@@ -91,7 +100,7 @@ A copy of the app's log goes into every session folder.
 
 ### 1.6 Windows the app shows
 
-The app has **34 windows** of its own, plus 3 warnings in the status bar. Each one is a
+The app has **36 windows** of its own, plus 3 warnings in the status bar. Each one is a
 situation the app recognises and handles: a safety step, a mistake caught before it spoils
 data, or a fault reported instead of hidden. The MATLAB script runs after the recording, so it
 needs none of them. What the operator should do in each window is in the User Guide, part 8.
@@ -116,6 +125,7 @@ needs none of them. What the operator should do in each window is in the User Gu
 | Calibration — Step 2 of 2: Bright Frames | Laser on, subject in place, then the bright calibration |
 | Dark Calibration Stopped — Light on the Camera (red) | The laser, or flickering light, during the dark calibration: the run stops |
 | Light Leak During the Dark Calibration (amber) | A small steady leak: the operator decides, and the choice is written into the files |
+| Bright Calibration Stopped — No Laser Light (red) | No lit frame within 30 s of OK at "turn on the laser": the run stops |
 | Frame Rate Not Restored | After the dark calibration at maximum rate, the set rate could not be put back: the run stops rather than measure at the wrong rate |
 | Dark Calibration Error, Bright Calibration Error | A calibration could not be finished |
 | Short Recording Detected | A recording of 1 minute or less: offers "Pulsation lower level", as the protocol recommends |
@@ -139,6 +149,7 @@ needs none of them. What the operator should do in each window is in the User Gu
 |---|---|
 | Corrected κ² Is Negative | No blood-flow value can be calculated: the run stops and names the likely cause (light in the dark calibration) |
 | Frame Rate Mismatch | Frames arrive at a different rate from the Frame Rate field (an old Arduino program, an exposure too long for the rate, a loose trigger wire) |
+| No Frames from the Camera | No frame for 3 s during a calibration or the measurement (the PC went to sleep, a loose cable, no trigger pulses); says how long when frames return |
 | No Frames — No Triggers Received | External Trigger is on, but no trigger pulses reach the camera |
 | No Frames — Arduino Disconnected | The Arduino is no longer found |
 | Arduino Upload | Sending the program to the Arduino failed |

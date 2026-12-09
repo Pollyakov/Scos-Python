@@ -180,8 +180,12 @@ def local_variance(im: np.ndarray, window: int) -> tuple[np.ndarray, np.ndarray]
     Uses cv2.blur when available (~5× faster than scipy on large frames).
 
     Intermediate calculations run in float32 for ~40% faster box filtering.
-    The variance formula (mean_sq - mean²) is numerically stable in float32
-    for dark-subtracted camera data (values typically < 100 DU).
+    The variance formula (mean_sq - mean²) loses digits in float32 when the
+    values are large: on the rig (2026-12-02, dark-subtracted ≈ 235 DU) a
+    pixel's variance is off by up to ≈ 0.6 %. Those errors are random and
+    average out over the ROI: κ²_corr moved by < 1e-6 relative, measured on
+    50 frames of that session, for the measurement and for spVar alike
+    (todo, 2026-12-07). Not worth float64's cost.
 
     Returns:
         mean_im : local mean image (float32)

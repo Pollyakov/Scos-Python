@@ -39,7 +39,7 @@ from core.results_figure import save_results_figure
 from core.pipeline  import MAX_WORKERS, RealtimePipeline
 from core.crop      import Crop, circle_mask, crop_for_circle
 from core.frame_writer import FRAMES_DIRNAME, FrameWriter, frames_folder_name
-from core import dark_light, disk_space
+from core import bright_light, dark_light, disk_space, keep_awake
 from gui.image_widget import ImageWidget
 from gui.plot_widget  import PlotWidget
 # Imported as a module, not by name, so tests and tools/rehearsal.py can
@@ -190,6 +190,24 @@ class MainWindow(QMainWindow):
         self._rate_ok_logged:      bool  = False
         self._rate_box:            QMessageBox | None = None
 
+        # No-frames watch (_watch_frames, rig 2026-12-02: the PC slept for 84 s
+        # mid-measurement and nothing noticed): when the last frame arrived;
+        # when the watch last started over (state change, camera restart —
+        # see _reset_frame_timing); since when frames have been missing, once
+        # the warning has been given; its window. Checked once a second.
+        self._last_frame_arrival:  float = time.monotonic()
+        self._frame_watch_since:   float = time.monotonic()
+        self._no_frames_since:     float | None = None
+        self._last_capture:        float | None = None
+        self._no_frames_box:       QMessageBox | None = None
+        self._frame_watch_timer = QTimer(self)
+        self._frame_watch_timer.setInterval(1000)
+        self._frame_watch_timer.timeout.connect(self._watch_frames)
+        self._frame_watch_timer.start()
+        # Whether this window has asked Windows to keep the PC awake
+        # (core/keep_awake.py) — from Start SCOS to the end of the run.
+        self._keep_awake_on:       bool = False
+
         # Session state machine
         self._state:           State       = State.IDLE
         self._bfi_norm:        float | None = None              # mean BFI over baseline window
@@ -250,6 +268,18 @@ class MainWindow(QMainWindow):
         self._dark_light_deciding: bool = False
         # What Calibration.h5 keeps of the check, for the results file too.
         self._dark_light_record: dict = {}
+        # The live picture's ⟨I⟩ (DU, black level included), read with the
+        # dark check's reference before the laser-off prompt — also the
+        # reference of the bright calibration's light check (core/bright_light.py).
+        self._live_light_du:    float | None = None
+        # The bright calibration's light check: which frames are counted, the
+        # dark zero it measures from, the capture time of the first bright
+        # frame, and what Calibration.h5 and the results file keep of it.
+        self._bright_light:        bright_light.LeadingDarkSkipper | None = None
+        self._bright_light_zero:   float = 0.0
+        self._bright_light_mask:   np.ndarray | None = None
+        self._bright_t_first:      float | None = None
+        self._bright_light_record: dict = {}
         self._invalid_k2_reported: bool = False
         # Trailing (t, mean_i) from every result, for the end-of-session
         # laser-off check (E3). todo.md claims the last mean_i is "already
@@ -811,6 +841,7 @@ class MainWindow(QMainWindow):
         logger.info("State: %s → %s", self._state.name, new_state.name)
         self._state = new_state
         self._reset_frame_timing(rearm=False)
+        self._update_keep_awake()
         color = self._STATE_COLORS.get(new_state, "#888888")
         self._state_label.setStyleSheet(
             f"font-size: 15px; font-weight: bold; color: {color}; padding: 2px;"
@@ -1121,6 +1152,107 @@ class MainWindow(QMainWindow):
         self.btn_start_scos.setText("Start SCOS")
         self.btn_start_scos.blockSignals(False)
         self._set_params_enabled(True)
+
+    # ------------------------------------------------------------------
+    # Is the laser on for the bright calibration? (core/bright_light.py)
+    # ------------------------------------------------------------------
+    # Rig, 2026-12-02: OK clicked at "turn on the laser" before the laser was
+    # on — 56 of 600 bright frames dark, κ²_corr 31 % too high. The dark
+    # frames before the first lit one are skipped (user's decision,
+    # 2026-12-07); none lit for NO_LIGHT_TIMEOUT_S stops the run.
+
+    def _prepare_bright_light_check(self) -> None:
+        """After OK at the bright prompt: the zero (the dark calibration's ROI
+        mean) and the limit from the live picture read before the laser-off
+        prompt."""
+        dark = self.processor.dark_mean
+        self._bright_light_mask = (self._dark_frame_mask(dark.shape)
+                                   if dark is not None else None)
+        self._bright_light_zero = (bright_light.roi_mean(dark, self._bright_light_mask)
+                                   if dark is not None else 0.0)
+        reference = (None if self._live_light_du is None or dark is None
+                     else self._live_light_du - self._bright_light_zero)
+        self._bright_light = bright_light.LeadingDarkSkipper(
+            bright_light.lit_limit(reference))
+        self._bright_t_first = None
+        record = {"light_check": self._bright_light.status,
+                  "light_check_zero_du": self._bright_light_zero}
+        if reference is not None:
+            record["light_check_reference_du"] = reference
+        if self._bright_light.limit is not None:
+            record["light_check_limit_du"] = self._bright_light.limit
+        self._bright_light_record = record
+        if self._bright_light.limit is None:
+            logger.info("Bright calibration light check skipped — live picture %s "
+                        "(dark zero %.1f DU); every frame counted",
+                        "none" if reference is None else f"{reference:.1f} DU",
+                        self._bright_light_zero)
+        else:
+            logger.info("Bright calibration light check: live picture %.1f DU above "
+                        "the dark zero %.1f DU → a lit frame has ≥ %.1f DU",
+                        reference, self._bright_light_zero, self._bright_light.limit)
+
+    def _bright_frame_counts(self, du: np.ndarray, t_capture: float) -> bool:
+        """Judge one bright frame. False = not counted: dark before the first
+        lit frame, or — after NO_LIGHT_TIMEOUT_S without one — the run has
+        been stopped."""
+        check = self._bright_light
+        if check is None or check.limit is None:
+            return True
+        if self._bright_t_first is None:
+            self._bright_t_first = t_capture
+        light = bright_light.roi_mean(du, self._bright_light_mask) - self._bright_light_zero
+        was_started = check.started
+        if check.count(light):
+            if not was_started and check.skipped:
+                logger.warning("Bright calibration: laser light from %.1f s after the "
+                               "first frame — %d dark frame(s) before it skipped "
+                               "(%.1f DU, limit %.1f DU)",
+                               t_capture - self._bright_t_first, check.skipped,
+                               light, check.limit)
+            return True
+        if check.skipped == 1:
+            logger.info("Bright calibration: first frame dark (%.1f DU above the dark "
+                        "zero, limit %.1f DU) — waiting for the laser light",
+                        light, check.limit)
+        waited = t_capture - self._bright_t_first
+        if waited < bright_light.NO_LIGHT_TIMEOUT_S:
+            self._calib_label.setText(
+                f"Bright cal: waiting for the laser light — {check.skipped} dark "
+                f"frame(s) skipped")
+            return False
+        logger.warning("Bright calibration stopped: no lit frame in %.0f s (%d frames, "
+                       "at most %.1f DU, limit %.1f DU)", waited, check.skipped,
+                       light, check.limit)
+        # Undo first, dialog second — see _abandon_calibration.
+        self._abandon_calibration("Bright cal stopped — no laser light")
+        QMessageBox.critical(
+            self, "Bright Calibration Stopped — No Laser Light",
+            f"No frame was lit in the {bright_light.NO_LIGHT_TIMEOUT_S:.0f} s after "
+            "OK was clicked at \"Please turn on the laser\".\n\n"
+            "The bright calibration counts only frames with the laser light on the "
+            "subject. Nothing was measured.\n\n"
+            "Check that the laser is on and reaches the measurement area, then "
+            "click Start SCOS again.")
+        self._show_probe_removal(safety_dialog.PROBE_CANCELLED)
+        return False
+
+    def _close_bright_light_check(self) -> None:
+        """Into the record: how many frames were skipped, and any lit-series
+        frame that fell under the limit (counted — see core/bright_light.py)."""
+        check = self._bright_light
+        if check is None:
+            return
+        self._bright_light_record["frames_skipped_unlit"] = check.skipped
+        self._bright_light_record["frames_unlit_after_start"] = check.unlit_after_start
+        if check.limit is not None:
+            logger.info("Bright calibration light check: %d dark frame(s) skipped "
+                        "at the start", check.skipped)
+        if check.unlit_after_start:
+            logger.warning("Bright calibration: %d frame(s) under the light limit "
+                           "after the laser came on — counted; was the laser "
+                           "switched off for a moment?", check.unlit_after_start)
+        self._bright_light = None
 
     def _abandon_calibration(self, label: str) -> None:
         """Undo a run that ends before its measurement began (todo K2, K3).
@@ -1481,6 +1613,8 @@ class MainWindow(QMainWindow):
             # here too, so a leak the operator continued with is in the file
             # Vika opens (2026-10-28).
             **{f"dark_{k}": v for k, v in self._dark_light_record.items()},
+            # The bright calibration's light check (rig 2026-12-02).
+            **{f"bright_{k}": v for k, v in self._bright_light_record.items()},
         }
         # Params: exactly the fields the supervisor listed (2026-09-23), named
         # as she named them. satCapacity is deliberately absent. The three
@@ -1985,8 +2119,16 @@ class MainWindow(QMainWindow):
         est = disk_space.estimate(*size, bpp, fps, self._measurement_duration_s,
                                   self.spn_n1.value(), self.spn_n2.value())
         try:
-            free = disk_space.free_bytes(self._output_root)
+            measured = disk_space.existing_folder(self._output_root)
+            if measured != Path(self._output_root):
+                # Deleted while the app ran (rig, 2026-12-02); the session
+                # folder will re-create it, on the same drive.
+                logger.warning("Output folder %s does not exist — free space "
+                               "measured at %s", self._output_root, measured)
+            free = disk_space.free_bytes(measured)
         except OSError:
+            # Not even the drive can be read: the session folder cannot be
+            # created either, and the "Cannot Create Session Folder" window says so.
             logger.exception("Could not read the free space of %s", self._output_root)
             return True
         gb = disk_space.GB
@@ -2263,6 +2405,12 @@ class MainWindow(QMainWindow):
         self._dark_frame_light = dark_light.FrameLight()
         self._dark_light_deciding = False
         self._dark_light_record = {}
+        light = self._preview_light
+        # A reference older than its own window is not "just before the
+        # prompt" (capture times are on the monotonic scale).
+        self._live_light_du = None
+        if light and time.monotonic() - light[-1][0] <= self._DARK_LIGHT_REF_S:
+            self._live_light_du = float(np.mean([v for _, v in light]))
         black = getattr(self.camera, "black_level", None)
         self._dark_light_black = None if black is None else float(black)
         if self._dark_light_black is None:
@@ -2271,12 +2419,8 @@ class MainWindow(QMainWindow):
             logger.info("Dark calibration light check skipped — the camera "
                         "reports no black level")
             return
-        light = self._preview_light
-        # A reference older than its own window is not "just before the
-        # prompt" (capture times are on the monotonic scale).
-        if light and time.monotonic() - light[-1][0] <= self._DARK_LIGHT_REF_S:
-            self._dark_light_ref = (float(np.mean([v for _, v in light]))
-                                    - self._dark_light_black)
+        if self._live_light_du is not None:
+            self._dark_light_ref = self._live_light_du - self._dark_light_black
         self._dark_light_limit, self._dark_light_basis = \
             dark_light.light_limit(self._dark_light_ref)
         self._dark_light_ceiling = dark_light.laser_ceiling(self._dark_light_ref)
@@ -2488,6 +2632,7 @@ class MainWindow(QMainWindow):
             return
 
         self._flush_stale_frames("the laser was switched back on")
+        self._prepare_bright_light_check()
 
         n2 = self.spn_n2.value()
         self._bright_cal_collector = BrightCalCollector(n2, self.spn_window.value())
@@ -2513,6 +2658,7 @@ class MainWindow(QMainWindow):
             return
 
         logger.info("Bright calibration complete — %d frames collected", n_collected)
+        self._close_bright_light_check()
         self.processor.bright_var = bright_var
         if self._mask is not None:
             self.processor.set_roi(self._mask)
@@ -2527,7 +2673,8 @@ class MainWindow(QMainWindow):
                 },
                 {"n_frames":    n_collected,
                  "window_size": self._bright_cal_collector.window_size,
-                 **self._black_level_record()},
+                 **self._black_level_record(),
+                 **self._bright_light_record},
                 crop=self._session_crop(),
             )
             self._calib_label.setText(
@@ -2990,6 +3137,7 @@ class MainWindow(QMainWindow):
         accepted here so both connections share one signal signature.
         """
         self._frames_seen += 1
+        self._note_frame_arrival(t_capture)
         if self._frames_seen < self._skip_frames_until:
             return      # captured before the lighting changed — see _flush_stale_frames
 
@@ -3118,7 +3266,10 @@ class MainWindow(QMainWindow):
         if self._state == State.BRIGHT_CAL:
             if self._bright_cal_collector is None:
                 return   # guard: frame arrived during state transition
-            self._bright_cal_collector.add_frame(self._to_du(frame))
+            du = self._to_du(frame)
+            if not self._bright_frame_counts(du, t_capture):
+                return   # dark, before the laser came on — or the run was stopped
+            self._bright_cal_collector.add_frame(du)
             self._save_frame("bright", frame, t_capture)
             n       = self._bright_cal_collector.n_collected
             n_total = self._bright_cal_collector.n_target
@@ -3349,6 +3500,10 @@ class MainWindow(QMainWindow):
         Arduino's answer, Cut/Full Image or a recovered rate re-arm it."""
         self._rate_times.clear()
         self._rate_ignore_before = time.monotonic() + self._RATE_SETTLE_S
+        # The no-frames watch starts over too: a restarting camera sends
+        # nothing for a moment.
+        self._frame_watch_since = time.monotonic()
+        self._last_capture = None
         if rearm:
             self._rate_warned = False
         self._rate_ok_logged = False
@@ -3441,6 +3596,127 @@ class MainWindow(QMainWindow):
                               QMessageBox.StandardButton.Ok, self)
             box.setWindowModality(Qt.WindowModality.NonModal)
             self._rate_box = box
+        box.setText(msg)
+        box.show()
+        box.raise_()
+
+    # ------------------------------------------------------------------
+    # Keep the PC awake, and notice when frames stop (rig 2026-12-02)
+    # ------------------------------------------------------------------
+
+    def _update_keep_awake(self) -> None:
+        """Keep the PC and the screen awake from Start SCOS (DARK_CAL) until
+        the run has fully ended (back to PREVIEW, or an error). Called on
+        every state change, so every way out of a run lets the PC sleep again;
+        closeEvent clears it too. Always on the GUI thread — the request
+        belongs to the thread that makes it (core/keep_awake.py)."""
+        want = self._state in self._RUN_STATES
+        if want == self._keep_awake_on:
+            return
+        ok = keep_awake.set_keep_awake(want)
+        self._keep_awake_on = want
+        if want:
+            logger.info("Keeping the PC and the screen awake until the run ends%s",
+                        "" if ok else " — Windows refused; set its sleep to Never")
+        else:
+            logger.info("The PC may sleep again")
+
+    # Frames missing this long (or 5 frame periods, if longer) during a run
+    # give the warning. A camera restart (trigger switch, pixel format) takes
+    # well under a second and starts the watch over anyway.
+    _NO_FRAMES_S = 3.0
+    # States in which the camera must keep sending: the calibrations and the
+    # measurement. FINISHED is the laser-off check, the camera may be stopping.
+    _FRAME_WATCH_STATES = (State.DARK_CAL, State.BRIGHT_CAL,
+                           State.MEASURING_INIT, State.MEASURING)
+
+    def _no_frames_limit(self) -> float:
+        fps = float(self.spn_fps.value())
+        return max(self._NO_FRAMES_S, 5.0 / fps if fps > 0 else 0.0)
+
+    def _frames_watched(self) -> bool:
+        return self._state in self._FRAME_WATCH_STATES and self._h5_replay is None
+
+    def _watch_frames(self) -> None:
+        """Once a second: warn when no frame has arrived for a while during a
+        run. Before this the app logged nothing while frames were missing —
+        the frame-timing check runs only when a frame arrives."""
+        if not self._frames_watched() or self._no_frames_since is not None:
+            return
+        now = time.monotonic()
+        if now - max(self._last_frame_arrival, self._frame_watch_since) < self._no_frames_limit():
+            return
+        # Not over a modal dialog (the laser prompts): the next tick tries again.
+        if QApplication.activeModalWidget() is not None:
+            return
+        self._no_frames_since = max(self._last_frame_arrival, self._frame_watch_since)
+        silent = now - self._no_frames_since
+        since = self._wall_clock(self._no_frames_since)
+        logger.warning("No frames for %.1f s (since %s) during %s",
+                       silent, since, self._state.name)
+        self.status.showMessage(f"No frames from the camera since {since}")
+        self._show_no_frames_window(
+            f"No frame has arrived from the camera for {silent:.0f} s "
+            f"(since {since}).\n\n" + self._NO_FRAMES_CAUSES +
+            "\n\nThe run goes on and continues by itself when frames come back; "
+            "the results will have no data for the missing time.")
+
+    _NO_FRAMES_CAUSES = (
+        "Likely causes:\n"
+        "→ the PC went to sleep — closing the lid does that even during a run; "
+        "keep the charger in;\n"
+        "→ the camera's USB cable is loose;\n"
+        "→ with External Trigger on: the Arduino sends no pulses — check its "
+        "USB cable and the trigger wire (Pin 7 → Line2).")
+
+    def _note_frame_arrival(self, t_capture: float) -> None:
+        """Every frame, first thing: remember when it came, and report a gap
+        that ends with it — also one the timer never saw, because the PC was
+        asleep and ran no timers either. The gap is measured between capture
+        times (the time axis the results get), so a GUI thread that was only
+        busy for a moment, with frames waiting in its queue, is no gap."""
+        self._last_frame_arrival = time.monotonic()
+        prev = self._last_capture
+        if prev is None or t_capture > prev:
+            self._last_capture = t_capture
+        since = self._no_frames_since
+        self._no_frames_since = None
+        if prev is not None and t_capture > prev:
+            gap_from, gap = prev, t_capture - prev
+            if since is None and (not self._frames_watched()
+                                  or gap < self._no_frames_limit()):
+                return
+        elif since is not None:
+            gap_from, gap = since, self._last_frame_arrival - since
+        else:
+            return
+        start, end = self._wall_clock(gap_from), self._wall_clock(gap_from + gap)
+        logger.warning("Frames came back: none for %.1f s, from %s to %s, during %s",
+                       gap, start, end, self._state.name)
+        self.status.showMessage(f"Frames came back after {gap:.0f} s "
+                                f"(no frames {start}–{end})")
+        self._show_no_frames_window(
+            f"Frames arrive again. None came for {gap:.0f} s, from {start} to "
+            f"{end}.\n\nThe results have no data for that time; the run goes on.\n\n"
+            + self._NO_FRAMES_CAUSES)
+
+    @staticmethod
+    def _wall_clock(t_monotonic: float) -> str:
+        """A time.monotonic() value as the clock time it was, HH:MM:SS."""
+        return time.strftime("%H:%M:%S",
+                             time.localtime(time.time() - (time.monotonic() - t_monotonic)))
+
+    def _show_no_frames_window(self, msg: str) -> None:
+        """Non-modal, like Frame Rate Mismatch: the run keeps going behind it,
+        and a repeat updates the one window."""
+        if QApplication.activeModalWidget() is not None:
+            return      # the status bar and app.log have it
+        box = self._no_frames_box
+        if box is None:
+            box = QMessageBox(QMessageBox.Icon.Warning, "No Frames from the Camera", "",
+                              QMessageBox.StandardButton.Ok, self)
+            box.setWindowModality(Qt.WindowModality.NonModal)
+            self._no_frames_box = box
         box.setText(msg)
         box.show()
         box.raise_()
@@ -3829,6 +4105,10 @@ class MainWindow(QMainWindow):
         # next session must not inherit the dark calibration's maximum (U11, P3).
         if self._state == State.DARK_CAL:
             self._set_dark_max_rate(False)
+        self._frame_watch_timer.stop()
+        if self._keep_awake_on:
+            keep_awake.set_keep_awake(False)
+            self._keep_awake_on = False
         self.camera.stop()
         self.camera.close()
         if self._recorder is not None:

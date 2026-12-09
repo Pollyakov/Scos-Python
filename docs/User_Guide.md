@@ -218,6 +218,12 @@ If the app sees light during the dark calibration, it shows one of these windows
    
    In general: Bright Frames ÷ Frame Rate.
 
+   The app counts only frames lit by the laser. If you click OK a moment before the laser is
+   really on, the label shows **"Bright cal: waiting for the laser light — N dark frame(s)
+   skipped"** and the count starts when the light arrives — nothing to do. If no light
+   arrives within **30 seconds**, the run stops with the red window **"Bright Calibration
+   Stopped — No Laser Light"**.
+
 ### Step 4 — The measurement
 7. The measurement starts **by itself**. The status shows **MEASURING INIT** and
    "Normalizing — 2.0 / 5 s". The first seconds set the normalization. Before them, the app
@@ -324,10 +330,12 @@ Listed by the window's title (shown in its top bar).
 | **Calibration — Step 2 of 2: Bright Frames** | Start of the bright calibration | Laser **on**, subject in place, then OK |
 | **Dark Calibration Stopped — Light on the Camera** (red) | Light during the dark calibration; the run stopped | Laser off (red light not lit), check the probe and the room light, Start SCOS again |
 | **Light Leak During the Dark Calibration** (amber) | A little steady light gets in | **Stop** (default): fix the leak and start again. **Continue**: measure anyway; it is recorded |
+| **Bright Calibration Stopped — No Laser Light** (red) | No frame was lit in the 30 s after OK at "Please turn on the laser"; the run stopped | Check that the laser is on and reaches the measurement area, then Start SCOS again |
 | **Frame Rate Not Restored** | After the dark calibration the camera's frame rate could not be set back; the run stopped | Stop Video, start it again, check Frame Rate, Start SCOS again |
 | **Dark Calibration Error** / **Bright Calibration Error** | A calibration could not be finished | Read the message. Start again; if it repeats, keep `app.log` |
 | **Corrected κ² Is Negative** | No blood-flow value could be calculated in the first seconds; the run stopped | Most often the dark calibration had light in it. Make sure the laser is off for the dark step and start again |
 | **Frame Rate Mismatch** | Frames arrive at another rate than the Frame Rate field | The window lists the likely causes. Most common: an old program on the Arduino (untick and tick External Trigger), an exposure too long for the frame rate, or a loose trigger wire. During a run the measurement goes on; stop it if the rate matters |
+| **No Frames from the Camera** | During a calibration or the measurement no frame came for 3 s or more (it also says when frames came back, and for how long they were missing) | The run goes on by itself. Likely causes: the PC went to sleep (closing the lid does that), a loose camera cable, or — with External Trigger — no pulses from the Arduino. The results have no data for the missing time |
 | **No Frames — No Triggers Received** | External Trigger is on, but the camera gets no pulses | Check the trigger wire (Arduino Pin 7 → camera Line2) |
 | **No Frames — Arduino Disconnected** | The Arduino is no longer found | Check its USB cable, then tick External Trigger again |
 | **Camera Error** / **Camera Warning** | The camera reported a problem | Read the message. "Camera connection lost": check the cable and click **Start Video** again |
@@ -354,6 +362,9 @@ Listed by the window's title (shown in its top bar).
 - **Tick Save Frames** before Start SCOS when the frames will be needed. It is off at every
   start, and it was forgotten twice at the rig.
 - Make sure the laser is really **off** for the dark step. Its red light must not be lit.
+- Switch the laser **on first**, then click OK at the bright step.
+- A laptop: keep the **charger in** and do not close the lid during a run. The app keeps the
+  PC awake from Start SCOS to the end, but a closed lid still puts it to sleep.
 - **Do not click Continue** on a red or amber window unless you know why.
 - After a session, look at `rBfi_fig.png` and at the **Dropped** count.
 - If anything odd happens, keep that session's `app.log` (it is in the session folder) and

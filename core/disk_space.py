@@ -73,9 +73,26 @@ def estimate(
                          bytes_required_free=required, duration_s=duration_s)
 
 
+def existing_folder(path: Path) -> Path:
+    """``path`` itself, or the nearest folder above it that exists.
+
+    The output folder can be gone by the time Start SCOS is pressed — on the
+    rig (2026-12-02) the operator deleted it while the app ran, and the
+    session's own folder is created later with all its parents. The free
+    space is then that of the drive that will hold it. FileNotFoundError when
+    not even the drive is there.
+    """
+    path = Path(path)
+    for folder in (path, *path.parents):
+        if folder.exists():
+            return folder
+    raise FileNotFoundError(f"Neither {path} nor any folder above it exists")
+
+
 def free_bytes(path: Path) -> int:
-    """Free space on the drive that holds ``path`` (which must exist)."""
-    return shutil.disk_usage(path).free
+    """Free space on the drive that holds ``path``. The path need not exist
+    yet: the nearest existing folder above it is measured."""
+    return shutil.disk_usage(existing_folder(path)).free
 
 
 def minutes_that_fit(free: int, width: int, height: int,

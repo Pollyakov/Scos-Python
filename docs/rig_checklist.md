@@ -257,6 +257,19 @@ Once on the rig PC, after `git pull`. A few minutes, no subject, laser off.
 | ☐ R11c | While it runs, double-click the icon again | A small window **"SCOS Is Already Running"**; OK closes it; the first app runs on untouched (`app.log` still starts with the first launch's time) | A second laser warning → **close it with Exit** and tell me |
 | ☐ R11d | With the Arduino plugged in, tick **External Trigger** | The Arduino upload as in R9a — **no black window flashes** on the screen (the app runs `arduino-cli` twice: compile, upload) | Black windows flash → cosmetic, tell me |
 
+### R12 · Bright-calibration light check, keep-awake, no-frames warning (written 2026-12-07, todo U13–U15)
+
+Subject in place, laser on, ROI set, **Cut Image**, Dark/Bright **600**, duration **3 min**. A laptop
+runs **on battery** for R12b (charger out); Windows' screen-off time set to **1 minute** for the test
+(put it back afterwards).
+
+| | Do | Expect | If not |
+|---|---|---|---|
+| ☐ R12a | Start SCOS as usual; at **"Please turn on the laser"** click **OK first**, count to 3, then switch the laser on | The label shows "Bright cal: waiting for the laser light — N dark frame(s) skipped" (N ≈ 60 at 20 Hz), then counts "Bright cal: 1 / 600 …". `app.log`: "Bright calibration light check: live picture X DU above the dark zero Y DU → a lit frame has ≥ Z DU" and "laser light from ≈ 3 s after the first frame — N dark frame(s) before it skipped". `Calibration.h5` → `bright` attributes `frames_skipped_unlit` = N, `frames_unlit_after_start` = 0 | The count starts while the laser is still off, or never starts → copy the `app.log` lines and tell me |
+| ☐ R12b | Let the 3-min measurement run **without touching the PC** (on battery) | The screen stays on and the PC does not sleep; no "No Frames from the Camera" window; `check_session.py` → time step max ≈ 50 ms. `app.log`: "Keeping the PC and the screen awake until the run ends", and "The PC may sleep again" after the run | The screen goes dark or the PC sleeps → note the time; the "No Frames from the Camera" window should open when it wakes, with the gap's length. Copy it |
+| ☐ R12c | *(optional, while R12b runs, as administrator)* `powercfg /requests` | `python.exe` (or `pythonw.exe`) under **DISPLAY** and **SYSTEM** | Not listed → tell me |
+| ☐ R12d | *(optional, throwaway session, External Trigger on)* During the measurement pull the **trigger wire** (Pin 7 → Line2) for ≈ 5 s, then put it back | Within ≈ 3–4 s the window **"No Frames from the Camera"**; when the wire is back, its text changes to "Frames arrive again. None came for ≈ 5 s, from … to …" | No window → copy `app.log` |
+
 ---
 
 ## What to bring back
